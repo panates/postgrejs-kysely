@@ -34,8 +34,9 @@ jobs:
         postgres: [ '16', '18' ]
         # The dialect's peer range is >=0.29 <0.31, so both ends of it are
         # tested: the current stable line and the next one while it is still
-        # in beta.
-        kysely: [ '0.29.6', '0.30.0-beta.2' ]
+        # in beta. 0.29.9 is there too: AbortedTransactionError arrived in
+        # 0.29.8, and neither end has it.
+        kysely: [ '0.29.6', '0.29.9', '0.30.0-beta.2' ]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:

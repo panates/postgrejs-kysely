@@ -1,7 +1,13 @@
 import { expect } from 'expect';
+import * as kysely from 'kysely';
 import { type Generated, Kysely, sql } from 'kysely';
 import { DataTypeOIDs, Pool } from 'postgrejs';
 import { PostgrejsDialect } from '../../src/postgrejs-dialect.js';
+
+/** Kysely's error for an aborted commit - 0.29.8 and later only. */
+const { AbortedTransactionError } = kysely as Partial<
+  Pick<typeof kysely, 'AbortedTransactionError'>
+>;
 
 interface TestDatabase {
   kysely_postgrejs_test: {
@@ -17,10 +23,12 @@ interface TestDatabase {
  */
 describe('PostgrejsDialect (live)', () => {
   let db: Kysely<TestDatabase>;
+  let pool: Pool;
 
   before(async () => {
+    pool = new Pool({ max: 4 });
     db = new Kysely<TestDatabase>({
-      dialect: new PostgrejsDialect({ pool: new Pool({ max: 4 }) }),
+      dialect: new PostgrejsDialect({ pool }),
     });
     await sql`drop table if exists kysely_postgrejs_test`.execute(db);
     await sql`create table kysely_postgrejs_test (
@@ -247,6 +255,54 @@ describe('PostgrejsDialect (live)', () => {
         await trx.rollback().execute();
       }
     });
+  });
+
+  describe('a COMMIT the server answers with ROLLBACK', () => {
+    // An earlier statement failed and the caller carried on: PostgreSQL
+    // rolls the whole transaction back and says so only in the tag.
+
+    (AbortedTransactionError ? it : it.skip)(
+      'should reject a transaction block with AbortedTransactionError',
+      async () => {
+        await expect(
+          db.transaction().execute(async trx => {
+            await trx
+              .insertInto('kysely_postgrejs_test')
+              .values({ name: 'a', amount: 1 })
+              .execute();
+            await sql`select 1/0`.execute(trx).catch(() => undefined);
+          }),
+        ).rejects.toBeInstanceOf(AbortedTransactionError!);
+        const rows = await db
+          .selectFrom('kysely_postgrejs_test')
+          .selectAll()
+          .execute();
+        expect(rows).toStrictEqual([]);
+      },
+    );
+
+    (AbortedTransactionError ? it : it.skip)(
+      'should reject a controlled commit, mark it rolled back and release the connection',
+      async () => {
+        const trx = await db.startTransaction().execute();
+        await trx
+          .insertInto('kysely_postgrejs_test')
+          .values({ name: 'a', amount: 1 })
+          .execute();
+        await sql`select 1/0`.execute(trx).catch(() => undefined);
+        await expect(trx.commit().execute()).rejects.toBeInstanceOf(
+          AbortedTransactionError!,
+        );
+        expect(trx.isCommitted).toStrictEqual(false);
+        expect(trx.isRolledBack).toStrictEqual(true);
+        expect(pool.acquiredConnections).toStrictEqual(0);
+        const rows = await db
+          .selectFrom('kysely_postgrejs_test')
+          .selectAll()
+          .execute();
+        expect(rows).toStrictEqual([]);
+      },
+    );
   });
 
   it('should stream a result in chunks', async () => {

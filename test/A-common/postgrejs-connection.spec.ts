@@ -139,6 +139,20 @@ describe('PostgrejsConnection', () => {
       const result = await connection.executeQuery(CompiledQuery.raw('...'));
       expect(result.numAffectedRows).toBeUndefined();
     });
+
+    it('should answer a COMMIT or ROLLBACK with its tag as the only row', async () => {
+      // How commitTransaction() learns that PostgreSQL answered a COMMIT
+      // with ROLLBACK - the shape Kysely's pg dialect gives too.
+      for (const command of ['COMMIT', 'ROLLBACK']) {
+        const fake = new FakeConnection();
+        fake.queryResult = { command, rows: [] };
+        const connection = new PostgrejsConnection(fake.asConnection(), {});
+        const result = await connection.executeQuery(
+          CompiledQuery.raw('commit'),
+        );
+        expect(result).toStrictEqual({ rows: [{ command }] });
+      }
+    });
   });
 
   describe('executeQuery() with several statements', () => {

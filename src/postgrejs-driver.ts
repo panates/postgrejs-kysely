@@ -1,3 +1,4 @@
+import * as kysely from 'kysely';
 import {
   type AbortableOperationOptions,
   CompiledQuery,
@@ -12,6 +13,22 @@ import {
 import type { Pool } from 'postgrejs';
 import { PostgrejsConnection } from './postgrejs-connection.js';
 import type { PostgrejsDialectConfig } from './postgrejs-dialect-config.js';
+
+/**
+ * Kysely's own error for a COMMIT the database answered with a rollback,
+ * or `undefined` on a Kysely that predates it.
+ *
+ * It arrived in 0.29.8, while the peer range starts at 0.29 and takes in
+ * 0.30.0-beta.2, which was cut before it. A named import would fail to
+ * link on those versions, so it is read off the namespace instead. Where
+ * it is missing, Kysely has nothing that would handle it either - its
+ * transaction code only learned to tell an aborted commit apart in the
+ * same release - and a COMMIT is reported as committed, which is also
+ * what Kysely's `pg` dialect does on those versions.
+ */
+const { AbortedTransactionError } = kysely as Partial<
+  Pick<typeof kysely, 'AbortedTransactionError'>
+>;
 
 /** What the pool's `destroy` event hands us, narrowed to what we read. */
 interface DestroyedConnection {
@@ -99,8 +116,23 @@ export class PostgrejsDriver implements Driver {
     await connection.executeQuery(CompiledQuery.raw(sql));
   }
 
+  /**
+   * PostgreSQL completes a COMMIT with a ROLLBACK tag when an earlier
+   * statement left the transaction aborted: nothing was written, and the
+   * tag is the only thing that says so. That is thrown as Kysely's
+   * `AbortedTransactionError`, as Kysely's `pg` dialect does, so the
+   * caller is not told a transaction committed when it did not - Kysely
+   * then marks the transaction aborted and releases the connection.
+   *
+   * The tag reaches this through `executeQuery`, which answers a COMMIT
+   * or ROLLBACK with `{ command }` as its only row.
+   */
   async commitTransaction(connection: DatabaseConnection): Promise<void> {
-    await connection.executeQuery(CompiledQuery.raw('commit'));
+    const { rows } = await connection.executeQuery<{ command?: string }>(
+      CompiledQuery.raw('commit'),
+    );
+    if (rows[0]?.command === 'ROLLBACK' && AbortedTransactionError)
+      throw new AbortedTransactionError();
   }
 
   async rollbackTransaction(connection: DatabaseConnection): Promise<void> {

@@ -117,6 +117,11 @@ Chosen deliberately, and not worth re-opening without new evidence:
   `connection.execute()` - the simple protocol - with the same `rollbackOnError`, and answers
   `rows: []`, as Kysely's `pg` dialect does. The last statement's rows were the alternative; they
   would be a shape `pg` never gives. Everything else stays on `query()`.
+- `executeQuery` answers a COMMIT or ROLLBACK tag with `{ rows: [{ command }] }`, as Kysely's `pg`
+  connection does, and `commitTransaction` throws Kysely's `AbortedTransactionError` on `ROLLBACK`.
+  That class arrived in Kysely 0.29.8 - 0.29.6 and 0.30.0-beta.2, both in the peer range and the CI
+  matrix, lack it - so it is read off the `kysely` namespace rather than imported by name, which
+  would fail to link there. Without it the COMMIT is reported as done, as `pg` reports it there too.
 - `collectSessionInfo` is left unimplemented on purpose: the pid is already on the connection, and
   Kysely skips the hook when it is absent, saving a round trip.
 - Peer range is `kysely >=0.29 <0.31`; the `Dialect`, `Driver` and `DatabaseConnection` interfaces are

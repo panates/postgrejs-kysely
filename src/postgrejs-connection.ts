@@ -39,6 +39,18 @@ export type PostgrejsConnectionOptions = Pick<
 const AFFECTED_ROW_COMMANDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE']);
 
 /**
+ * Commands answered with their own tag as the only row, the way Kysely's
+ * `pg` dialect answers them.
+ *
+ * PostgreSQL completes a COMMIT with a ROLLBACK tag when an earlier
+ * statement left the transaction aborted, and the tag is the only place
+ * that says so. `executeQuery` is the one channel a driver has to a
+ * statement's result, so this is how `commitTransaction` gets to see it -
+ * and a caller who sends `commit` themselves sees it too.
+ */
+const TAGGED_COMMANDS = new Set(['COMMIT', 'ROLLBACK']);
+
+/**
  * Parameter type OID 0 - "I am not telling you, work it out from the
  * query". PostgreSQL then resolves the parameter from where it appears.
  */
@@ -116,6 +128,8 @@ export class PostgrejsConnection implements DatabaseConnection {
         this._queryOptions(compiledQuery),
       );
       const { command } = result;
+      if (command && TAGGED_COMMANDS.has(command))
+        return { rows: [{ command }] as R[] };
       const rowsAffected =
         command && AFFECTED_ROW_COMMANDS.has(command)
           ? result.rowsAffected

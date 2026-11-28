@@ -86,6 +86,11 @@ schema generator sends in one call, goes over PostgreSQL's simple protocol, the 
 accepts more than one command. It answers with no rows, as the `pg` dialect does. A single
 statement, or one with parameters, stays on the extended protocol and its prepared-statement cache.
 
+When a statement inside a transaction fails and the error is caught, PostgreSQL answers the `COMMIT`
+with `ROLLBACK` and writes nothing. On Kysely 0.29.8 and later that rejects with Kysely's
+`AbortedTransactionError`, as on the `pg` dialect. Older versions have no such error, and there the
+commit is reported as done, which is also what `pg` does on them.
+
 ### Streaming
 
 Streaming goes through a server-side cursor, with Kysely's chunk size as the cursor's batch size:
