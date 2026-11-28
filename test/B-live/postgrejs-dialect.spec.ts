@@ -1,7 +1,14 @@
 import { expect } from 'expect';
+import * as kysely from 'kysely';
 import { type Generated, Kysely, sql } from 'kysely';
 import { DataTypeOIDs, Pool } from 'postgrejs';
 import { PostgrejsDialect } from '../../src/postgrejs-dialect.js';
+
+/** Kysely's error for an aborted commit - 0.29.8 and later only. */
+const AbortedTransactionError: (new () => Error) | undefined = Reflect.get(
+  kysely,
+  'AbortedTransactionError',
+);
 
 interface TestDatabase {
   kysely_postgrejs_test: {
@@ -17,10 +24,12 @@ interface TestDatabase {
  */
 describe('PostgrejsDialect (live)', () => {
   let db: Kysely<TestDatabase>;
+  let pool: Pool;
 
   before(async () => {
+    pool = new Pool({ max: 4 });
     db = new Kysely<TestDatabase>({
-      dialect: new PostgrejsDialect({ pool: new Pool({ max: 4 }) }),
+      dialect: new PostgrejsDialect({ pool }),
     });
     await sql`drop table if exists kysely_postgrejs_test`.execute(db);
     await sql`create table kysely_postgrejs_test (
@@ -201,6 +210,100 @@ describe('PostgrejsDialect (live)', () => {
       .select('name')
       .execute();
     expect(rows).toStrictEqual([{ name: 'a' }]);
+  });
+
+  describe('SQL holding several statements', () => {
+    afterEach(async () => {
+      await sql`drop table if exists kysely_postgrejs_script_a, kysely_postgrejs_script_b`.execute(
+        db,
+      );
+    });
+
+    it('should run a parameterless script, answering no rows', async () => {
+      // What MikroORM's schema generator sends: a group of DDL joined
+      // with newlines, in one call, with no parameters.
+      const result = await sql
+        .raw(
+          'create table kysely_postgrejs_script_a (id int);\n' +
+            'create table kysely_postgrejs_script_b (id int)',
+        )
+        .execute(db);
+      expect(result.rows).toStrictEqual([]);
+      const tables = await sql<{ table_name: string }>`
+        select table_name from information_schema.tables
+        where table_name like 'kysely_postgrejs_script_%'
+        order by table_name`.execute(db);
+      expect(tables.rows).toStrictEqual([
+        { table_name: 'kysely_postgrejs_script_a' },
+        { table_name: 'kysely_postgrejs_script_b' },
+      ]);
+    });
+
+    it('should abort the transaction when a statement in the script fails', async () => {
+      const trx = await db.startTransaction().execute();
+      try {
+        await expect(
+          sql
+            .raw(
+              "insert into kysely_postgrejs_test (name) values ('a'); select 1/0",
+            )
+            .execute(trx),
+        ).rejects.toMatchObject({ code: '22012' });
+        await expect(
+          trx.selectFrom('kysely_postgrejs_test').selectAll().execute(),
+        ).rejects.toThrow(/current transaction is aborted/);
+      } finally {
+        await trx.rollback().execute();
+      }
+    });
+  });
+
+  describe('a COMMIT the server answers with ROLLBACK', () => {
+    // An earlier statement failed and the caller carried on: PostgreSQL
+    // rolls the whole transaction back and says so only in the tag.
+
+    (AbortedTransactionError ? it : it.skip)(
+      'should reject a transaction block with AbortedTransactionError',
+      async () => {
+        await expect(
+          db.transaction().execute(async trx => {
+            await trx
+              .insertInto('kysely_postgrejs_test')
+              .values({ name: 'a', amount: 1 })
+              .execute();
+            await sql`select 1/0`.execute(trx).catch(() => undefined);
+          }),
+        ).rejects.toBeInstanceOf(AbortedTransactionError!);
+        const rows = await db
+          .selectFrom('kysely_postgrejs_test')
+          .selectAll()
+          .execute();
+        expect(rows).toStrictEqual([]);
+      },
+    );
+
+    (AbortedTransactionError ? it : it.skip)(
+      'should reject a controlled commit, mark it rolled back and release the connection',
+      async () => {
+        const trx = await db.startTransaction().execute();
+        await trx
+          .insertInto('kysely_postgrejs_test')
+          .values({ name: 'a', amount: 1 })
+          .execute();
+        await sql`select 1/0`.execute(trx).catch(() => undefined);
+        await expect(trx.commit().execute()).rejects.toBeInstanceOf(
+          AbortedTransactionError!,
+        );
+        expect(trx.isCommitted).toStrictEqual(false);
+        expect(trx.isRolledBack).toStrictEqual(true);
+        expect(pool.acquiredConnections).toStrictEqual(0);
+        const rows = await db
+          .selectFrom('kysely_postgrejs_test')
+          .selectAll()
+          .execute();
+        expect(rows).toStrictEqual([]);
+      },
+    );
   });
 
   it('should stream a result in chunks', async () => {

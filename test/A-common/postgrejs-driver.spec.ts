@@ -1,9 +1,19 @@
 import { expect } from 'expect';
 import type { DatabaseConnection } from 'kysely';
+import * as kysely from 'kysely';
 import { PostgrejsConnection } from '../../src/postgrejs-connection.js';
 import { PostgrejsDialect } from '../../src/postgrejs-dialect.js';
 import { PostgrejsDriver } from '../../src/postgrejs-driver.js';
 import { FakeConnection, FakePool } from '../_support/fakes.js';
+
+/**
+ * Kysely's error for an aborted commit, which arrived in 0.29.8 - the CI
+ * matrix also runs versions that predate it, where nothing is thrown.
+ */
+const AbortedTransactionError: (new () => Error) | undefined = Reflect.get(
+  kysely,
+  'AbortedTransactionError',
+);
 
 /** The connection the driver handed out, and the fake behind it. */
 async function acquire(driver: PostgrejsDriver): Promise<{
@@ -190,6 +200,50 @@ describe('PostgrejsDriver', () => {
           call => call.method === 'commit' || call.method === 'rollback',
         ),
       ).toStrictEqual(false);
+    });
+
+    (AbortedTransactionError ? it : it.skip)(
+      'should throw AbortedTransactionError when the COMMIT is answered with ROLLBACK',
+      async () => {
+        // PostgreSQL's answer to a COMMIT of a transaction an earlier
+        // statement aborted: nothing was written.
+        const pool = new FakePool();
+        const driver = new PostgrejsDriver({ pool: pool.asPool() });
+        await driver.init();
+        const { connection, fake } = await acquire(driver);
+        fake.queryResult = { command: 'ROLLBACK' };
+        await expect(driver.commitTransaction(connection)).rejects.toThrow(
+          AbortedTransactionError!,
+        );
+        expect(fake.queries.map(query => query.sql)).toStrictEqual(['commit']);
+      },
+    );
+
+    (AbortedTransactionError ? it.skip : it)(
+      'should report a COMMIT answered with ROLLBACK as done on a Kysely without AbortedTransactionError',
+      async () => {
+        // Before 0.29.8 Kysely had nothing to throw and nothing to catch
+        // it with, and its own pg dialect said nothing either.
+        const pool = new FakePool();
+        const driver = new PostgrejsDriver({ pool: pool.asPool() });
+        await driver.init();
+        const { connection, fake } = await acquire(driver);
+        fake.queryResult = { command: 'ROLLBACK' };
+        await expect(
+          driver.commitTransaction(connection),
+        ).resolves.toBeUndefined();
+      },
+    );
+
+    it('should not throw when the COMMIT commits', async () => {
+      const pool = new FakePool();
+      const driver = new PostgrejsDriver({ pool: pool.asPool() });
+      await driver.init();
+      const { connection, fake } = await acquire(driver);
+      fake.queryResult = { command: 'COMMIT' };
+      await expect(
+        driver.commitTransaction(connection),
+      ).resolves.toBeUndefined();
     });
 
     it('should compile savepoint commands, quoting the name', async () => {

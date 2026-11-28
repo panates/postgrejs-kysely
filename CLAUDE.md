@@ -113,6 +113,15 @@ Chosen deliberately, and not worth re-opening without new evidence:
 - The config takes a `Pool` or an async factory - no connection string, no bare `Connection`.
 - `cancelQuery` uses PostgreJS's out-of-band `cancel()`; `killSession` opens its own session from
   `connection.config` rather than borrowing one from the pool.
+- Parameterless SQL that `isMultiStatement` (postgrejs) calls several statements goes through
+  `connection.execute()` - the simple protocol - with the same `rollbackOnError`, and answers
+  `rows: []`, as Kysely's `pg` dialect does. The last statement's rows were the alternative; they
+  would be a shape `pg` never gives. Everything else stays on `query()`.
+- `executeQuery` answers a COMMIT or ROLLBACK tag with `{ rows: [{ command }] }`, as Kysely's `pg`
+  connection does, and `commitTransaction` throws Kysely's `AbortedTransactionError` on `ROLLBACK`.
+  That class arrived in Kysely 0.29.8 - 0.29.6 and 0.30.0-beta.2, both in the peer range and the CI
+  matrix, lack it - so it is read off the `kysely` namespace rather than imported by name, which
+  would fail to link there. Without it the COMMIT is reported as done, as `pg` reports it there too.
 - `collectSessionInfo` is left unimplemented on purpose: the pid is already on the connection, and
   Kysely skips the hook when it is absent, saving a round trip.
 - Peer range is `kysely >=0.29 <0.31`; the `Dialect`, `Driver` and `DatabaseConnection` interfaces are
@@ -219,12 +228,15 @@ in the PostgreJS repo - that is what `pnpm test`'s live tests use.
 `scripts/run-kysely-suite.sh` runs Kysely's own dialect suite against this dialect: it checks Kysely out,
 points its `postgres` variant at us (`scripts/kysely-suite.patch`), and uses Kysely's own compose
 database on port 5434, so the local server is untouched. The suite passes outright - 684 on v0.29.6,
-the same number Kysely's own `pg` dialect scores on that checkout - so `EXPECTED_FAILURES=0` is what
-CI holds it to, and any failure is news. Two gotchas: `pnpm`
-through corepack dies on Node 24 (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`), so the script goes through
-`npx --yes pnpm@10.18.3`; and a container left over from a run that could not bind 5434 keeps running
-with no published port at all, which the script now recreates rather than wait five minutes for the
-suite to time out.
+728 on v0.30.0-beta.2 and 766 on v0.29.9, each the number Kysely's own `pg` dialect scores on that
+checkout - so `EXPECTED_FAILURES=0` is what CI holds it to, and any failure is news. Three gotchas:
+`pnpm` through corepack dies on Node 24 (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`), so the script runs
+the pnpm Kysely's `packageManager` pins through `npx` - read from the checkout, because a fixed older
+pnpm cannot hand over to the pnpm 12 v0.29.9 pins; the tests that expect `pg`'s `DatabaseError` move
+between tags (v0.29.9 added one to `controlled-transaction.test.ts`), so the script rewrites that
+import wherever it appears rather than the patch naming each file; and a container left over from a
+run that could not bind 5434 keeps running with no published port at all, which the script recreates
+rather than wait five minutes for the suite to time out.
 
 ## graphify
 

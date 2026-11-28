@@ -4,7 +4,12 @@ import type {
   QueryId,
   QueryResult,
 } from 'kysely';
-import { BindParam, Connection, type QueryOptions } from 'postgrejs';
+import {
+  BindParam,
+  Connection,
+  isMultiStatement,
+  type QueryOptions,
+} from 'postgrejs';
 import { MAX_FETCH_COUNT } from './constants.js';
 import type { PostgrejsDialectConfig } from './postgrejs-dialect-config.js';
 
@@ -32,6 +37,18 @@ export type PostgrejsConnectionOptions = Pick<
  * number simply does not reach us.
  */
 const AFFECTED_ROW_COMMANDS = new Set(['INSERT', 'UPDATE', 'DELETE', 'MERGE']);
+
+/**
+ * Commands answered with their own tag as the only row, the way Kysely's
+ * `pg` dialect answers them.
+ *
+ * PostgreSQL completes a COMMIT with a ROLLBACK tag when an earlier
+ * statement left the transaction aborted, and the tag is the only place
+ * that says so. `executeQuery` is the one channel a driver has to a
+ * statement's result, so this is how `commitTransaction` gets to see it -
+ * and a caller who sends `commit` themselves sees it too.
+ */
+const TAGGED_COMMANDS = new Set(['COMMIT', 'ROLLBACK']);
 
 /**
  * Parameter type OID 0 - "I am not telling you, work it out from the
@@ -99,12 +116,22 @@ export class PostgrejsConnection implements DatabaseConnection {
   async executeQuery<R>(compiledQuery: CompiledQuery): Promise<QueryResult<R>> {
     this._inflightQueryId = compiledQuery.queryId;
     try {
+      if (
+        !compiledQuery.parameters.length &&
+        isMultiStatement(compiledQuery.sql)
+      ) {
+        await this._executeScript(compiledQuery.sql);
+        return { rows: [] };
+      }
       const result = await this._connection.query(
         compiledQuery.sql,
         this._queryOptions(compiledQuery),
       );
+      const { command } = result;
+      if (command && TAGGED_COMMANDS.has(command))
+        return { rows: [{ command }] as R[] };
       const rowsAffected =
-        result.command && AFFECTED_ROW_COMMANDS.has(result.command)
+        command && AFFECTED_ROW_COMMANDS.has(command)
           ? result.rowsAffected
           : undefined;
       return {
@@ -241,6 +268,34 @@ export class PostgrejsConnection implements DatabaseConnection {
           : value;
     }
     return params;
+  }
+
+  /**
+   * Runs SQL holding several statements - a schema dump, a migration, the
+   * DDL MikroORM's schema generator joins into one call - over the simple
+   * protocol, the only one PostgreSQL lets carry more than one command.
+   * `query()` speaks the extended protocol, where the same SQL fails with
+   * `42601 cannot insert multiple commands into a prepared statement`.
+   *
+   * Only SQL with no parameters comes here: the simple protocol has no
+   * way to send them, and a script with parameters is refused by the
+   * server on either road. That is also the line `pg` draws, though `pg`
+   * draws it on the parameters alone and so sends every parameterless
+   * statement this way; asking `isMultiStatement` keeps a single
+   * statement on the extended protocol and its prepared-statement cache.
+   *
+   * The script answers with no rows, as it does on Kysely's `pg` dialect.
+   * There is no one result to give back - each statement has its own -
+   * and the last one's would be a shape that code written against this
+   * dialect could come to rely on, and that `pg` never gives.
+   *
+   * `rollbackOnError` holds here as on every other statement: off, a
+   * failing statement aborts the transaction it runs in.
+   */
+  protected async _executeScript(sql: string): Promise<void> {
+    await this._connection.execute(sql, {
+      rollbackOnError: this._config.rollbackOnError ?? false,
+    });
   }
 
   protected _queryOptions(compiledQuery: CompiledQuery): QueryOptions {
