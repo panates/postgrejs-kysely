@@ -21,10 +21,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both ends of the peer range. The suite passes outright on both;
-        # this job exists to notice the day it stops.
+        # Both ends of the peer range, and the latest 0.29 - the first
+        # stable line with AbortedTransactionError. The suite passes
+        # outright on all three; this job exists to notice the day it stops.
         include:
           - kysely: v0.29.6
+            expected-failures: 0
+          - kysely: v0.29.9
             expected-failures: 0
           - kysely: v0.30.0-beta.2
             expected-failures: 0

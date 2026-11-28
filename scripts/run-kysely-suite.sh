@@ -27,8 +27,6 @@ KYSELY_VERSION="${KYSELY_VERSION:-v0.29.6}"
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK_DIR="${WORK_DIR:-${TMPDIR:-/tmp}/kysely-postgrejs-suite}"
 KYSELY_DIR="$WORK_DIR/kysely"
-# Kysely pins its own pnpm in `packageManager`; this one steps aside for it.
-PNPM=(npx --yes pnpm@10.18.3)
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$1"; }
 
@@ -41,6 +39,14 @@ git -C "$KYSELY_DIR" fetch --tags --quiet
 # Drop a patch left by an earlier run before moving the checkout.
 git -C "$KYSELY_DIR" checkout --quiet -- test/node/src
 git -C "$KYSELY_DIR" checkout --quiet "$KYSELY_VERSION"
+
+# The pnpm Kysely pins in `packageManager`, run through npx rather than
+# corepack, which dies on Node 24 (ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING).
+# Read from the checkout because the pin moves between tags: an older pnpm
+# that switches itself over to it cannot start pnpm 12, whose bin is a
+# shebang-less shim (ENOEXEC).
+PNPM_VERSION="$(node -p "require('$KYSELY_DIR/package.json').packageManager.replace(/^pnpm@/, '').replace(/\+.*/, '')")"
+PNPM=(npx --yes "pnpm@$PNPM_VERSION")
 
 say "Starting Kysely's own PostgreSQL (port 5434)"
 COMPOSE=(docker compose -f "$KYSELY_DIR/docker-compose.yml")
@@ -68,6 +74,13 @@ say "Building Kysely"
 
 say "Pointing the postgres variant at this dialect"
 git -C "$KYSELY_DIR" apply "$REPO_DIR/scripts/kysely-suite.patch"
+# Tests that expect the postgres variant's errors to be `pg`'s DatabaseError
+# import it under this one name, and which files do moves between tags
+# (controlled-transaction.test.ts gained it in v0.29.9) - so the alias is
+# rewritten wherever it appears rather than patched file by file. The error
+# the dialect throws is PostgreJS's DatabaseError, with the same `code`.
+perl -pi -e "s/import \{ DatabaseError as PostgresError \} from 'pg'/import { DatabaseError as PostgresError } from 'postgrejs' \/\/ PATCHED/" \
+  "$KYSELY_DIR"/test/node/src/*.ts
 
 say "Building this dialect"
 (cd "$REPO_DIR" && npx rman build)

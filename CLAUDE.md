@@ -228,12 +228,15 @@ in the PostgreJS repo - that is what `pnpm test`'s live tests use.
 `scripts/run-kysely-suite.sh` runs Kysely's own dialect suite against this dialect: it checks Kysely out,
 points its `postgres` variant at us (`scripts/kysely-suite.patch`), and uses Kysely's own compose
 database on port 5434, so the local server is untouched. The suite passes outright - 684 on v0.29.6,
-the same number Kysely's own `pg` dialect scores on that checkout - so `EXPECTED_FAILURES=0` is what
-CI holds it to, and any failure is news. Two gotchas: `pnpm`
-through corepack dies on Node 24 (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`), so the script goes through
-`npx --yes pnpm@10.18.3`; and a container left over from a run that could not bind 5434 keeps running
-with no published port at all, which the script now recreates rather than wait five minutes for the
-suite to time out.
+728 on v0.30.0-beta.2 and 766 on v0.29.9, each the number Kysely's own `pg` dialect scores on that
+checkout - so `EXPECTED_FAILURES=0` is what CI holds it to, and any failure is news. Three gotchas:
+`pnpm` through corepack dies on Node 24 (`ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING`), so the script runs
+the pnpm Kysely's `packageManager` pins through `npx` - read from the checkout, because a fixed older
+pnpm cannot hand over to the pnpm 12 v0.29.9 pins; the tests that expect `pg`'s `DatabaseError` move
+between tags (v0.29.9 added one to `controlled-transaction.test.ts`), so the script rewrites that
+import wherever it appears rather than the patch naming each file; and a container left over from a
+run that could not bind 5434 keeps running with no published port at all, which the script recreates
+rather than wait five minutes for the suite to time out.
 
 ## graphify
 
