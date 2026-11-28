@@ -113,6 +113,10 @@ Chosen deliberately, and not worth re-opening without new evidence:
 - The config takes a `Pool` or an async factory - no connection string, no bare `Connection`.
 - `cancelQuery` uses PostgreJS's out-of-band `cancel()`; `killSession` opens its own session from
   `connection.config` rather than borrowing one from the pool.
+- Parameterless SQL that `isMultiStatement` (postgrejs) calls several statements goes through
+  `connection.execute()` - the simple protocol - with the same `rollbackOnError`, and answers
+  `rows: []`, as Kysely's `pg` dialect does. The last statement's rows were the alternative; they
+  would be a shape `pg` never gives. Everything else stays on `query()`.
 - `collectSessionInfo` is left unimplemented on purpose: the pid is already on the connection, and
   Kysely skips the hook when it is absent, saving a round trip.
 - Peer range is `kysely >=0.29 <0.31`; the `Dialect`, `Driver` and `DatabaseConnection` interfaces are

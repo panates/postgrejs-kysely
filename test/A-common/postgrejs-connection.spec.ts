@@ -141,6 +141,85 @@ describe('PostgrejsConnection', () => {
     });
   });
 
+  describe('executeQuery() with several statements', () => {
+    it('should run parameterless SQL holding several statements as a script', async () => {
+      // query() speaks the extended protocol, where PostgreSQL refuses
+      // more than one command with 42601.
+      const fake = new FakeConnection();
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      const sql = 'create table a (id int);\ncreate table b (id int)';
+      await connection.executeQuery(CompiledQuery.raw(sql));
+      expect(fake.scripts.map(script => script.sql)).toStrictEqual([sql]);
+      expect(fake.queries).toStrictEqual([]);
+    });
+
+    it('should answer a script with no rows, as the pg dialect does', async () => {
+      const fake = new FakeConnection();
+      fake.executeResult = {
+        totalCommands: 2,
+        results: [
+          { command: 'SELECT', rows: [{ a: 1 }] },
+          { command: 'INSERT', rows: [], rowsAffected: 3 },
+        ],
+      };
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      const result = await connection.executeQuery(
+        CompiledQuery.raw('select 1 as a; insert into t select 1'),
+      );
+      expect(result).toStrictEqual({ rows: [] });
+    });
+
+    it("should keep PostgreSQL's transaction semantics for a script", async () => {
+      const fake = new FakeConnection();
+      await new PostgrejsConnection(fake.asConnection(), {}).executeQuery(
+        CompiledQuery.raw('select 1; select 2'),
+      );
+      expect(fake.scripts[0].options?.rollbackOnError).toStrictEqual(false);
+
+      const optedIn = new FakeConnection();
+      await new PostgrejsConnection(optedIn.asConnection(), {
+        rollbackOnError: true,
+      }).executeQuery(CompiledQuery.raw('select 1; select 2'));
+      expect(optedIn.scripts[0].options?.rollbackOnError).toStrictEqual(true);
+    });
+
+    it('should keep a single statement on the extended protocol', async () => {
+      // A trailing semicolon is not a second statement.
+      const fake = new FakeConnection();
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      await connection.executeQuery(
+        CompiledQuery.raw('create table a (id int);'),
+      );
+      expect(fake.queries.length).toStrictEqual(1);
+      expect(fake.scripts).toStrictEqual([]);
+    });
+
+    it('should leave SQL with parameters on the extended protocol', async () => {
+      // The simple protocol cannot carry parameters; the server's own
+      // refusal is the right answer for a script that has them.
+      const fake = new FakeConnection();
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      await connection.executeQuery(
+        CompiledQuery.raw('select $1; select 2', [1]),
+      );
+      expect(fake.queries.length).toStrictEqual(1);
+      expect(fake.scripts).toStrictEqual([]);
+    });
+
+    it("should reject with the script's error and the caller on its stack", async () => {
+      const fake = new FakeConnection();
+      const failure = new Error('syntax error');
+      failure.stack = 'Error: syntax error\n    at the driver';
+      fake.executeResult = failure;
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      const rejection = await connection
+        .executeQuery(CompiledQuery.raw('select 1; selec 2'))
+        .catch((error: Error) => error);
+      expect(rejection).toBe(failure);
+      expect((rejection as Error).stack).toContain('postgrejs-connection.spec');
+    });
+  });
+
   describe('streamQuery()', () => {
     it('should open a cursor whose batch size is the chunk size', async () => {
       const fake = new FakeConnection();
@@ -331,6 +410,23 @@ describe('PostgrejsConnection', () => {
       expect(fake.calls.filter(call => call.method === 'cancel')).toHaveLength(
         1,
       );
+      gate.resolve();
+      await pending;
+    });
+
+    it('should cancel a script the connection is running', async () => {
+      const fake = new FakeConnection();
+      const gate = deferred();
+      fake.queryGate = gate.promise;
+      const connection = new PostgrejsConnection(fake.asConnection(), {});
+      const pending = connection.executeQuery(
+        CompiledQuery.raw('select pg_sleep(60); select 1'),
+      );
+      await connection.cancelQuery();
+      expect(fake.calls.map(call => call.method)).toStrictEqual([
+        'execute',
+        'cancel',
+      ]);
       gate.resolve();
       await pending;
     });

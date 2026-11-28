@@ -203,6 +203,52 @@ describe('PostgrejsDialect (live)', () => {
     expect(rows).toStrictEqual([{ name: 'a' }]);
   });
 
+  describe('SQL holding several statements', () => {
+    afterEach(async () => {
+      await sql`drop table if exists kysely_postgrejs_script_a, kysely_postgrejs_script_b`.execute(
+        db,
+      );
+    });
+
+    it('should run a parameterless script, answering no rows', async () => {
+      // What MikroORM's schema generator sends: a group of DDL joined
+      // with newlines, in one call, with no parameters.
+      const result = await sql
+        .raw(
+          'create table kysely_postgrejs_script_a (id int);\n' +
+            'create table kysely_postgrejs_script_b (id int)',
+        )
+        .execute(db);
+      expect(result.rows).toStrictEqual([]);
+      const tables = await sql<{ table_name: string }>`
+        select table_name from information_schema.tables
+        where table_name like 'kysely_postgrejs_script_%'
+        order by table_name`.execute(db);
+      expect(tables.rows).toStrictEqual([
+        { table_name: 'kysely_postgrejs_script_a' },
+        { table_name: 'kysely_postgrejs_script_b' },
+      ]);
+    });
+
+    it('should abort the transaction when a statement in the script fails', async () => {
+      const trx = await db.startTransaction().execute();
+      try {
+        await expect(
+          sql
+            .raw(
+              "insert into kysely_postgrejs_test (name) values ('a'); select 1/0",
+            )
+            .execute(trx),
+        ).rejects.toMatchObject({ code: '22012' });
+        await expect(
+          trx.selectFrom('kysely_postgrejs_test').selectAll().execute(),
+        ).rejects.toThrow(/current transaction is aborted/);
+      } finally {
+        await trx.rollback().execute();
+      }
+    });
+  });
+
   it('should stream a result in chunks', async () => {
     await db
       .insertInto('kysely_postgrejs_test')

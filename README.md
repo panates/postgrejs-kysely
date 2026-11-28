@@ -81,6 +81,11 @@ Every one of those statements goes out through `executeQuery`, which is the seam
 logging around - so `log` and `db.on('query')` see the `BEGIN`, the `SAVEPOINT` and the `COMMIT`,
 not only the queries between them.
 
+SQL that holds several statements and no parameters, such as a schema dump or the DDL MikroORM's
+schema generator sends in one call, goes over PostgreSQL's simple protocol, the only one that
+accepts more than one command. It answers with no rows, as the `pg` dialect does. A single
+statement, or one with parameters, stays on the extended protocol and its prepared-statement cache.
+
 ### Streaming
 
 Streaming goes through a server-side cursor, with Kysely's chunk size as the cursor's batch size:
