@@ -26,9 +26,13 @@ import type { PostgrejsDialectConfig } from './postgrejs-dialect-config.js';
  * same release - and a COMMIT is reported as committed, which is also
  * what Kysely's `pg` dialect does on those versions.
  */
-const { AbortedTransactionError } = kysely as Partial<
-  Pick<typeof kysely, 'AbortedTransactionError'>
->;
+// Typed here rather than from Kysely's own declarations, which name the
+// class only from 0.29.8 on - typechecking against an older Kysely would
+// fail on the name itself.
+const AbortedTransactionError: (new () => Error) | undefined = Reflect.get(
+  kysely,
+  'AbortedTransactionError',
+);
 
 /** What the pool's `destroy` event hands us, narrowed to what we read. */
 interface DestroyedConnection {

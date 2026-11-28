@@ -5,9 +5,10 @@ import { DataTypeOIDs, Pool } from 'postgrejs';
 import { PostgrejsDialect } from '../../src/postgrejs-dialect.js';
 
 /** Kysely's error for an aborted commit - 0.29.8 and later only. */
-const { AbortedTransactionError } = kysely as Partial<
-  Pick<typeof kysely, 'AbortedTransactionError'>
->;
+const AbortedTransactionError: (new () => Error) | undefined = Reflect.get(
+  kysely,
+  'AbortedTransactionError',
+);
 
 interface TestDatabase {
   kysely_postgrejs_test: {

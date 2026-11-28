@@ -10,9 +10,10 @@ import { FakeConnection, FakePool } from '../_support/fakes.js';
  * Kysely's error for an aborted commit, which arrived in 0.29.8 - the CI
  * matrix also runs versions that predate it, where nothing is thrown.
  */
-const { AbortedTransactionError } = kysely as Partial<
-  Pick<typeof kysely, 'AbortedTransactionError'>
->;
+const AbortedTransactionError: (new () => Error) | undefined = Reflect.get(
+  kysely,
+  'AbortedTransactionError',
+);
 
 /** The connection the driver handed out, and the fake behind it. */
 async function acquire(driver: PostgrejsDriver): Promise<{
