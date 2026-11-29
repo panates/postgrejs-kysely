@@ -100,32 +100,28 @@ out of band. Those are what Kysely's `AbortableOperationOptions` and optional `c
 
 ## Settled decisions
 
-Chosen deliberately, and not worth re-opening without new evidence:
+Chosen deliberately, and not worth re-opening without new evidence. The reasoning, the measurements
+and what was tried and dropped are in `docs/decisions/`:
 
-- `rollbackOnError: false` on every query - PostgreSQL's semantics, not PostgreJS's.
-- `fetchCount` defaults to the protocol maximum: Kysely cannot carry PostgreJS's `suspended`, so a
-  short result would look complete.
-- Parameter types are left to the server for strings, numbers, booleans, bigints and nulls;
-  `inferParameterTypes: false` opts out. Narrowing this was tried and reverted - see above.
+- `rollbackOnError: false` on every query, scripts included - PostgreSQL's semantics, not
+  PostgreJS's. [transaction-semantics.md](docs/decisions/transaction-semantics.md)
 - Transaction and savepoint commands go through `executeQuery`, so Kysely can see them.
-- `int8` stays PostgreJS-native (number, then BigInt) by default; `fetchAsString: [DataTypeOIDs.int8]`
-  is the opt-in for `pg`'s strings, passed straight through to PostgreJS.
+  [transaction-semantics.md](docs/decisions/transaction-semantics.md)
+- A COMMIT answered with `ROLLBACK` throws Kysely's `AbortedTransactionError`, read at runtime
+  because Kysely before 0.29.8 and 0.30.0-beta.2 lack it.
+  [transaction-semantics.md](docs/decisions/transaction-semantics.md)
+- Parameterless SQL holding several statements goes through `execute()` and answers `rows: []`.
+  [multi-statement-sql.md](docs/decisions/multi-statement-sql.md)
+- `fetchCount` defaults to the protocol maximum. [fetch-count.md](docs/decisions/fetch-count.md)
+- Parameter types are left to the server for strings, numbers, booleans, bigints and nulls;
+  narrowing this was tried and reverted. [parameter-types.md](docs/decisions/parameter-types.md)
+- `int8` stays PostgreJS-native; `fetchAsString: [DataTypeOIDs.int8]` is the opt-in for `pg`'s
+  strings. [int8-values.md](docs/decisions/int8-values.md)
 - The config takes a `Pool` or an async factory - no connection string, no bare `Connection`.
-- `cancelQuery` uses PostgreJS's out-of-band `cancel()`; `killSession` opens its own session from
-  `connection.config` rather than borrowing one from the pool.
-- Parameterless SQL that `isMultiStatement` (postgrejs) calls several statements goes through
-  `connection.execute()` - the simple protocol - with the same `rollbackOnError`, and answers
-  `rows: []`, as Kysely's `pg` dialect does. The last statement's rows were the alternative; they
-  would be a shape `pg` never gives. Everything else stays on `query()`.
-- `executeQuery` answers a COMMIT or ROLLBACK tag with `{ rows: [{ command }] }`, as Kysely's `pg`
-  connection does, and `commitTransaction` throws Kysely's `AbortedTransactionError` on `ROLLBACK`.
-  That class arrived in Kysely 0.29.8 - 0.29.6 and 0.30.0-beta.2, both in the peer range and the CI
-  matrix, lack it - so it is read off the `kysely` namespace rather than imported by name, which
-  would fail to link there. Without it the COMMIT is reported as done, as `pg` reports it there too.
-- `collectSessionInfo` is left unimplemented on purpose: the pid is already on the connection, and
-  Kysely skips the hook when it is absent, saving a round trip.
-- Peer range is `kysely >=0.29 <0.31`; the `Dialect`, `Driver` and `DatabaseConnection` interfaces are
-  byte-identical between 0.29.6 and 0.30.0-beta.2.
+  [pool-config.md](docs/decisions/pool-config.md)
+- `cancelQuery` uses PostgreJS's out-of-band `cancel()`; `killSession` opens its own session;
+  `collectSessionInfo` is left out. [query-abort.md](docs/decisions/query-abort.md)
+- Peer range is `kysely >=0.29 <0.31`. [kysely-peer-range.md](docs/decisions/kysely-peer-range.md)
 
 ## Layout and tests
 
@@ -159,18 +155,14 @@ writes `benchmark/results/latest.json`; `pnpm run bench:report` renders that fil
 `docs/BENCHMARKS.md` and the README's `<!-- bench:… -->` regions, **prose included** - a sentence
 makes a claim and goes stale exactly like a number, so no figure is written by hand.
 
-Four rules the harness is built on, each of them a mistake someone already paid for:
+Four rules the harness is built on, each of them a mistake someone already paid for - the reasons
+are in [benchmark-method.md](docs/decisions/benchmark-method.md):
 
-- **Memory is three questions**, not one: held between calls, allocated per call, high-water under
-  load. They rank the two clients differently. A per-call *peak* is not measurable - the account is
-  in `benchmark/heap-worker.mjs`'s header - so what is reported is total allocation over a batch.
-- **`heapUsed + external`, never `heapUsed`**, because a `bytea` is a `Buffer`. `--trace-gc` sees
-  the JS heap only, so it is stored as a cross-check and never printed.
-- **One child process per client** for memory: in a shared process the baseline is taken with both
-  already up, so what a client keeps sits under the window rather than in it.
-- **Every scenario binds a parameter and reads stored values.** Without a parameter `pg` takes the
-  simple protocol and the run compares two protocols; generated values add a server cost both pay,
-  which compresses the ratio towards 1.
+- **Memory is three questions**: held between calls, allocated per call, high-water under load. No
+  per-call peak.
+- **`heapUsed + external`, never `heapUsed`**, because a `bytea` is a `Buffer`.
+- **One child process per client** for memory.
+- **Every scenario binds a parameter and reads stored values.**
 
 Do not run anything else on the machine during a run, and do not call a 5-repetition difference a
 regression - both have cost a re-measurement next door.
