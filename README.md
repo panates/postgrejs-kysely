@@ -81,6 +81,16 @@ Every one of those statements goes out through `executeQuery`, which is the seam
 logging around - so `log` and `db.on('query')` see the `BEGIN`, the `SAVEPOINT` and the `COMMIT`,
 not only the queries between them.
 
+SQL that holds several statements and no parameters, such as a schema dump or the DDL MikroORM's
+schema generator sends in one call, goes over PostgreSQL's simple protocol, the only one that
+accepts more than one command. It answers with no rows, as the `pg` dialect does. A single
+statement, or one with parameters, stays on the extended protocol and its prepared-statement cache.
+
+When a statement inside a transaction fails and the error is caught, PostgreSQL answers the `COMMIT`
+with `ROLLBACK` and writes nothing. On Kysely 0.29.8 and later that rejects with Kysely's
+`AbortedTransactionError`, as on the `pg` dialect. Older versions have no such error, and there the
+commit is reported as done, which is also what `pg` does on them.
+
 ### Streaming
 
 Streaming goes through a server-side cursor, with Kysely's chunk size as the cursor's batch size:
@@ -310,19 +320,21 @@ scripts/run-kysely-suite.sh
 ```
 
 Against Kysely v0.29.6: **684 passing, nothing failing** - the same score Kysely's own `pg` dialect
-gets on that checkout, measured the same way on the same machine, with no test skipped. Against
-v0.30.0-beta.2, the other end of the peer range: **728 passing, nothing failing**, and again the
-same for `pg`.
+gets on that checkout, measured the same way on the same machine, with no test skipped by the patch.
+Against v0.30.0-beta.2, the other end of the peer range: **728 passing, nothing failing**, and again
+the same for `pg`. Against v0.29.9, the first stable line with `AbortedTransactionError` and its
+tests: **766 passing, nothing failing**, the same as `pg`. At every tag one performance test is
+pending for both dialects, because Kysely's own source skips it.
 
-Two of those tests name the `pg` driver itself: one asserts the error is an instance of `pg`'s
+Some of those tests name the `pg` driver itself: a few assert an error is an instance of `pg`'s
 `DatabaseError`, and one stubs `PostgresDriver.prototype` and expects the stub to be called. The
-patch points both at this dialect's equivalents, so they exercise the same behaviour here that they
+patch points them at this dialect's equivalents, so they exercise the same behaviour here that they
 exercise for `pg`.
 
 The suite also runs with `fetchAsString: [DataTypeOIDs.int8]`, since every expectation in it is
 written against `pg`'s string bigints.
 
-A weekly CI job re-runs both and fails if either count moves in either direction.
+A weekly CI job re-runs all three and fails if any count moves in either direction.
 
 The suite is also what settled two design decisions. Transaction and savepoint commands go through
 `connection.executeQuery`, the seam Kysely wraps its logging around, so `log` and `db.on('query')`

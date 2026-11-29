@@ -34,8 +34,9 @@ jobs:
         postgres: [ '16', '18' ]
         # The dialect's peer range is >=0.29 <0.31, so both ends of it are
         # tested: the current stable line and the next one while it is still
-        # in beta.
-        kysely: [ '0.29.6', '0.30.0-beta.2' ]
+        # in beta. 0.29.9 is there too: AbortedTransactionError arrived in
+        # 0.29.8, and neither end has it.
+        kysely: [ '0.29.6', '0.29.9', '0.30.0-beta.2' ]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -96,11 +97,12 @@ jobs:
           PGDATABASE: postgres
 
       # release.yml sends this report to Coveralls under the release commit on main, so the
-      # upload happens once per release rather than once per push. Kept from the same single
-      # matrix leg the Coveralls step used to run on, so the figure means what it did before.
+      # upload happens once per release rather than once per push. Kept from a single matrix
+      # leg, on kysely 0.29.9: on 0.29.6 and 0.30.0-beta.2, which predate
+      # AbortedTransactionError, the code that throws it never runs.
       - name: Keep the coverage report for the release
         uses: actions/upload-artifact@v7
-        if: ${{ matrix.node == '22' && matrix.postgres == '18' && matrix.kysely == '0.29.6' }}
+        if: ${{ matrix.node == '22' && matrix.postgres == '18' && matrix.kysely == '0.29.9' }}
         with:
           name: coverage
           path: coverage/lcov.info

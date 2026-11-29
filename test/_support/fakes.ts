@@ -1,5 +1,12 @@
 import { EventEmitter } from 'node:events';
-import type { Connection, Pool, QueryOptions, QueryResult } from 'postgrejs';
+import type {
+  Connection,
+  Pool,
+  QueryOptions,
+  QueryResult,
+  ScriptExecuteOptions,
+  ScriptResult,
+} from 'postgrejs';
 
 /**
  * Stand-ins for PostgreJS's `Connection`/`Pool`, so the driver's own call
@@ -49,7 +56,7 @@ export class FakeConnection {
   readonly calls: RecordedCall[] = [];
   processID?: number;
   config = { host: 'fake-host', database: 'fake-db' };
-  /** When set, `query()` waits for this before answering. */
+  /** When set, `query()` and `execute()` wait for this before answering. */
   queryGate?: Promise<void>;
   /** When set, `connect()` waits for this before resolving. */
   connectGate?: Promise<void>;
@@ -62,6 +69,9 @@ export class FakeConnection {
     rows: [],
   };
 
+  /** What `execute()` answers - or throws, when it is an Error. */
+  executeResult: ScriptResult | Error = { results: [], totalCommands: 0 };
+
   constructor(processID?: number) {
     this.processID = processID;
   }
@@ -69,6 +79,12 @@ export class FakeConnection {
   get queries(): { sql: string; options?: QueryOptions }[] {
     return this.calls
       .filter(call => call.method === 'query')
+      .map(call => ({ sql: call.args[0], options: call.args[1] }));
+  }
+
+  get scripts(): { sql: string; options?: ScriptExecuteOptions }[] {
+    return this.calls
+      .filter(call => call.method === 'execute')
       .map(call => ({ sql: call.args[0], options: call.args[1] }));
   }
 
@@ -94,6 +110,16 @@ export class FakeConnection {
         : this.queryResult;
     if (result instanceof Error) throw result;
     return result;
+  }
+
+  async execute(
+    sql: string,
+    options?: ScriptExecuteOptions,
+  ): Promise<ScriptResult> {
+    this.calls.push({ method: 'execute', args: [sql, options] });
+    if (this.queryGate) await this.queryGate;
+    if (this.executeResult instanceof Error) throw this.executeResult;
+    return this.executeResult;
   }
 
   async startTransaction(): Promise<void> {
