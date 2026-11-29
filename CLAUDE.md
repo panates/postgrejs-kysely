@@ -143,6 +143,13 @@ Chosen deliberately, and not worth re-opening without new evidence:
   clean and build are rman commands from `@panates/rman-preset`, not package scripts - see below.
 - c8 reports one unreachable branch on `executeQuery`'s `catch`/`finally` line. It is an instrumentation
   artifact - don't chase it.
+- **`pnpm run typecheck` sees one Kysely: the installed one.** CI typechecks and tests every version
+  in its matrix, each leg after `pnpm add -D kysely@<version>`. Code that names an export only some
+  of those versions have compiles here and fails there: `AbortedTransactionError` (0.29.8 and later)
+  failed typecheck on all eight 0.29.6 and 0.30.0-beta.2 legs of the push that introduced it. Before
+  pushing code like that, run each matrix version the way CI does - `pnpm add -D kysely@<version>`,
+  then `rman lint`, `rman check`, `pnpm run typecheck`, `pnpm run citest` - and restore
+  `package.json` and the lockfile afterwards.
 
 ## Benchmarks
 
@@ -191,7 +198,14 @@ nothing.
   package`.
 - `CHANGELOG.md` is rman's now, with a `rman:documented-up-to` marker; `rman version` writes the
   entry into the release commit. The preset sets `changelog.unreleased: false`, so a bare
-  `rman changelog` prints nothing - pass `--from <tag>`.
+  `rman changelog` prints nothing - pass `--unreleased`. `--from <tag>` on its own still prints
+  nothing.
+- **`rman version --yes` picks the version, and nobody else does.** The release workflow runs it
+  with no bump keyword, and it bumps from what changed since the last tag: the fix-only release
+  planned as 1.3.0 shipped as 1.2.4. Run `rman version --show` on `dev` before naming a release by
+  its number. A version that was just published can answer 404 on
+  `https://registry.npmjs.org/<package>/<version>` for about two minutes - that is not a failed
+  publish; the release job's log says whether it went up.
 
 ## Working conventions
 
