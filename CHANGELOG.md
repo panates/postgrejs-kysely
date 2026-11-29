@@ -1,6 +1,20 @@
 # Changelog
 
-<!-- rman:documented-up-to cdcf901c6a59d7d9b06d3f67030f0236e68dfee8 -->
+<!-- rman:documented-up-to 580eb760015ae784d1b962daf0417c60bcfd6d09 -->
+
+## v1.2.4 (2026-11-29)
+
+### 🐛 Bug Fixes
+
+- run parameterless multi-statement SQL over the simple protocol (8d3f2b1)
+- throw AbortedTransactionError when a COMMIT is answered with ROLLBACK (bf7af25)
+- typecheck the AbortedTransactionError lookup against older kysely (ef4f775)
+
+### 🧪 Tests
+
+- run Kysely's own suite at v0.29.9 (15966ef)
+
+---
 
 ## v1.2.3 (2026-11-27)
 
